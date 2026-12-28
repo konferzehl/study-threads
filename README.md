@@ -51,7 +51,7 @@ Then open http://localhost:8765.
 - **Questions** writes study questions with answers you click to open. The header button covers the whole notebook, mostly
   its threads, in a new notebook (`causal ML - questions`). The button in an open thread adds questions about just that
   thread to it; summaries leave those out. Edit the prompt to change the number or focus, and run it again.
-- The AI's instructions are the `SYSTEM` text in `server.py`, `summary-prompt.md` and `questions-prompt.md`.
+- The AI's instructions are in `prompts/`: `answer.md` for normal prompts, `summary.md` and `questions.md`.
 
 ## Keyboard
 
@@ -62,6 +62,17 @@ Then open http://localhost:8765.
 | Esc / Enter | Stop / start editing (double-click also edits) |
 | Up / Down | Move between cells |
 | A / B | Insert a prompt above / below (with Shift: a note) |
+
+## Code
+
+| Where | What |
+|---|---|
+| `server.py` | Start, HTTP routes |
+| `store.py` | Notebooks, history and sources on disk |
+| `ai.py` | Input for the AI, and one class per command-line tool |
+| `prompts/` | The AI's instructions |
+| `web/` | The page: `index.html`, `style.css` and the modules in `js/`, starting at `main.js` |
+| `vendor/` | Third-party libraries |
 
 ## Privacy
 
