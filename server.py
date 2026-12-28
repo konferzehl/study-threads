@@ -20,6 +20,7 @@ SOURCES = NOTEBOOKS / "sources"  # extracted text, named by its hash and shared 
 HISTORY = NOTEBOOKS / "history"  # history/<notebook>/<time>.json, never deleted
 DELETED = NOTEBOOKS / "deleted"  # deleted/<time> <notebook>/, to be put back or removed by hand
 SUMMARY_PROMPT = ROOT / "summary-prompt.md"  # the AI's instructions for Summarize
+QUESTIONS_PROMPT = ROOT / "questions-prompt.md"  # and for Questions
 AGY_MAX_BYTES = 180_000  # agy silently cuts longer prompts, which would drop the question
 # agy has no switch to turn its tools off, so files, commands, MCP and URLs are denied. Web search cannot
 # be. Its plan mode is no alternative: on long tasks it answers with a plan to approve instead of the result.
@@ -72,12 +73,15 @@ def transcript(cells, sources=()):
     return "\n\n".join(parts)
 
 
-def summary_input(parent, cells, sources):
-    """LLM input for a summary of the whole parent notebook, threads included. The last cell is the request."""
+def whole_notebook(parent, cells, sources):
+    """LLM input with all of the parent notebook, threads included. The last cell is the request."""
     file = notebook_path(parent)
     if not file.exists():
         raise ValueError(f"The notebook “{parent}” is no longer there")
-    book = json.dumps({"cells": json.loads(file.read_text("utf-8"))["cells"]}, ensure_ascii=False)
+    book = json.loads(file.read_text("utf-8"))["cells"]
+    for thread in (t for cell in book for t in cell.get("threads", ())):   # study questions are not what was learned
+        thread["cells"] = [c for c in thread["cells"] if c.get("task") != "questions"]
+    book = json.dumps({"cells": book}, ensure_ascii=False)
     return f"{transcript([], sources)}\n\n<notebook>\n{book}\n</notebook>\n\n{transcript(cells[-1:])}"
 
 
@@ -309,9 +313,12 @@ class Handler(BaseHTTPRequestHandler):
         command(req["backend"], req["model"], "")
         cells, sources, system = req["cells"], req.get("sources", ()), SYSTEM
         try:
-            if req.get("summaryOf"):
+            if req.get("task") == "questions":
+                system = QUESTIONS_PROMPT.read_text("utf-8")
+            elif req.get("summaryOf"):
                 system = SUMMARY_PROMPT.read_text("utf-8")
-                text = summary_input(req["summaryOf"], cells, sources)
+            if req.get("summaryOf"):
+                text = whole_notebook(req["summaryOf"], cells, sources)
             else:
                 text = transcript(cells, sources)
         except FileNotFoundError:

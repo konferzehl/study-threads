@@ -48,7 +48,10 @@ Then open http://localhost:8765.
   named after this one: `causal ML` gives `causal ML - summary`. It sends the whole notebook, all threads and
   the ticked sources. To steer it, edit the prompt in the new notebook (for example the length, or "focus on CUPED") and run it again;
   this also picks up later changes to the original.
-- The AI's instructions are the `SYSTEM` text in `server.py`, and `summary-prompt.md` for summaries.
+- **Questions** writes study questions with answers you click to open. The header button covers the whole notebook, mostly
+  its threads, in a new notebook (`causal ML - questions`). The button in an open thread adds questions about just that
+  thread to it; summaries leave those out. Edit the prompt to change the number or focus, and run it again.
+- The AI's instructions are the `SYSTEM` text in `server.py`, `summary-prompt.md` and `questions-prompt.md`.
 
 ## Keyboard
 

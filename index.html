@@ -112,6 +112,7 @@
   .diagram svg { max-width: 100%; height: auto; }
   .field table { border-collapse: collapse; } .field td, .field th { border: 1px solid var(--line); padding: 4px 9px; }
   .field img { max-width: 100%; }
+  .field summary { cursor: pointer; color: var(--prompt); }
   .field textarea { display: block; width: 100%; resize: none; overflow: hidden; border: 0; outline: 0; padding: 0;
     background: none; color: inherit; font: 14px/1.6 ui-monospace, Menlo, monospace; }
 </style>
@@ -125,6 +126,7 @@
   <button id="new">New notebook</button>
   <select id="history" aria-label="Earlier versions"></select>
   <button id="summarize" title="Write a learning summary of this notebook and its threads, in a new notebook">Summarize</button>
+  <button id="questions" title="Write study questions with answers about this notebook and its threads, in a new notebook">Questions</button>
   <span id="status" role="status"></span>
   <label>AI <select id="backend"><option>claude</option><option>agy</option></select></label>
   <input id="model" list="models" aria-label="Model" placeholder="default model" spellcheck="false">
@@ -146,7 +148,7 @@
 <div id="side">
 <nav id="threadNav" class="nav" aria-label="Threads" hidden></nav>
 <aside id="thread" aria-label="Thread" hidden>
-  <div id="threadBar"><strong>Thread</strong><button id="deleteThread">Delete thread</button><button id="closeThread">Close</button></div>
+  <div id="threadBar"><strong>Thread</strong><button id="threadQuestions" title="Write study questions with answers about this thread">Questions</button><button id="deleteThread">Delete thread</button><button id="closeThread">Close</button></div>
   <button id="quote" title="Show in the notebook"></button>
   <div id="threadCells"></div>
 </aside>
@@ -397,7 +399,7 @@ function field(cell, key, placeholder) {
     new ResizeObserver(() => { if (ta.clientWidth !== width) { width = ta.clientWidth; fit(); } }).observe(ta);
     ta.focus();
   };
-  el.ondblclick = el.edit;
+  el.ondblclick = e => { if (!e.target.closest('summary')) el.edit(); };
   el.onclick = () => { if (!cell[key]) el.edit(); };
   el.show();
   return el;
@@ -466,7 +468,7 @@ function cellEl(cell, list, thread) {   // list: nb.cells, or the cells of the g
     reply.show();
     try {
       const res = await fetch('/api/run', {method: 'POST', signal: abort.signal,
-        body: JSON.stringify({backend: $('#backend').value, model: $('#model').value.trim(), cells, summaryOf: cell.summaryOf,
+        body: JSON.stringify({backend: $('#backend').value, model: $('#model').value.trim(), cells, summaryOf: cell.summaryOf, task: cell.task,
           sources: book.sources.filter(s => s.on)})});
       if (!res.ok) throw new Error((await res.json()).error);
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -506,9 +508,9 @@ function inserter(list, thread) {
   el.append(button('+ Note', () => insert(el, 'note')), button('+ Prompt', () => insert(el, 'prompt')));
   return el;
 }
-function insert(gap, type, text = '') {   // add a cell right after the given gap
+function insert(gap, type, text = '', extra = {}) {   // add a cell right after the given gap
   const before = gap.previousElementSibling, {list, thread} = gap;
-  const cell = type === 'note' ? {type, text} : {type, text, reply: ''};
+  const cell = type === 'note' ? {type, text} : {type, text, reply: '', ...extra};
   list.splice(before ? list.indexOf(before.cell) + 1 : 0, 0, cell);
   const el = cellEl(cell, list, thread);
   gap.after(el, inserter(list, thread));
@@ -569,6 +571,15 @@ $('#quote').onclick = () => narrow() ? (({parent, thread}) => {
   closeThread();
   (passage(parent, thread)?.startContainer.parentElement || parent).scrollIntoView({block: 'center'});
 })(shown) : jumpToThread(true);
+$('#threadQuestions').onclick = () => {
+  const {thread} = shown, view = threadViews.get(thread), last = [...view.querySelectorAll('.cell')].at(-1);
+  if (thread.cells.some(c => c.abort)) return status('Wait until the AI has finished replying', true);
+  const unused = last && !last.cell.text && !last.cell.reply;   // keep an empty prompt at the end
+  const el = insert(unused ? last.previousElementSibling : view.lastElementChild, 'prompt',
+    'Write 5 study questions with answers about this thread. That enforce intuitive understanding about the main concepts', {task: 'questions'});
+  el.focus();
+  el.run();
+};
 $('#closeThread').onclick = () => { const {parent} = shown; closeThread(); parent.focus(); };
 $('#deleteThread').onclick = () => {
   const {thread, parent} = shown;
@@ -768,6 +779,7 @@ function drawNav() {
 function jumpToThread(always) {   // scroll the notebook to what the open thread is about
   const {thread, parent} = shown, range = passage(parent, thread), page = $('#page').getBoundingClientRect();
   setHere(parent, range ? headingAbove(parent, range.startContainer) : -1);
+  range?.startContainer.parentElement.closest('details')?.setAttribute('open', '');   // the answer to a study question
   const {top, bottom} = (range || parent).getBoundingClientRect();
   if (window.Highlight) range ? CSS.highlights.set('thread-open', new Highlight(range)) : CSS.highlights.delete('thread-open');
   if (always || top < page.top || Math.min(bottom, top + 60) > page.bottom)
@@ -893,18 +905,20 @@ async function freeName(base) {
   for (let i = 2; names.includes(name.toLowerCase()); i++) name = `${base} ${i}`;
   return name;
 }
-// A summary is a new notebook with one prompt. Running that prompt sends the whole notebook named in summaryOf.
-$('#summarize').onclick = async () => {
+// A summary or a set of study questions is a new notebook with one prompt. Running that prompt sends the whole
+// notebook named in summaryOf. task: 'questions' asks for study questions instead of a normal reply or a summary.
+async function makeFrom(kind, request, extra = {}) {
   const {name: summaryOf, sources} = nb;
   try {
     if (running(nb)) throw new Error('Wait until the AI has finished replying');
-    if (!nb.cells.some(c => c.text.trim())) throw new Error('There is nothing to summarize yet');
-    const text = `Write a learning summary of the notebook “${summaryOf}” in at most 1,500 words.`;
-    await open(await freeName(summaryOf.slice(0, 80) + ' - summary'),
-      {cells: [{type: 'prompt', text, reply: '', summaryOf}], sources: structuredClone(sources)});
+    if (!nb.cells.some(c => c.text.trim())) throw new Error('There is nothing to work from yet');
+    await open(await freeName(`${summaryOf.slice(0, 80)} - ${kind}`),
+      {cells: [{type: 'prompt', text: request(summaryOf), reply: '', summaryOf, ...extra}], sources: structuredClone(sources)});
     main.querySelector('.cell').run();
   } catch (e) { status(e.message, true); }
-};
+}
+$('#summarize').onclick = () => makeFrom('summary', name => `Write a learning summary of the notebook “${name}” in at most 1,500 words.`);
+$('#questions').onclick = () => makeFrom('questions', name => `Write 10 study questions with answers about the notebook “${name}”.`, {task: 'questions'});
 // Opening an earlier version makes a new notebook from it, so nothing is overwritten.
 $('#history').onchange = async e => {
   const version = e.target.value;
