@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notebook</title>
+<script src="/vendor/marked.js"></script>
+<script src="/vendor/purify.js"></script>
+<script src="/vendor/katex.js"></script>
+<link rel="stylesheet" href="/vendor/katex.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <button id="toggleToc" aria-controls="toc">Contents</button>
+  <select id="notebooks" aria-label="Notebook"></select>
+  <button id="rename" title="Rename this notebook">Rename</button>
+  <button id="delete" title="Delete this notebook">Delete</button>
+  <button id="new">New notebook</button>
+  <select id="history" aria-label="Earlier versions"></select>
+  <button id="summarize" title="Write a learning summary of this notebook and its threads, in a new notebook">Summarize</button>
+  <button id="questions" title="Write study questions with answers about this notebook and its threads, in a new notebook">Questions</button>
+  <span id="status" role="status"></span>
+  <label>AI <select id="backend"><option>claude</option><option>agy</option></select></label>
+  <input id="model" list="models" aria-label="Model" placeholder="default model" spellcheck="false">
+  <datalist id="models"></datalist>
+  <button id="toggleThreads" aria-controls="threadNav">Threads</button>
+</header>
+<div id="columns">
+  <nav id="toc" class="nav" aria-label="Contents" hidden></nav>
+  <div class="grip" id="tocGrip" role="separator" aria-orientation="vertical" aria-label="Contents width" tabindex="0" title="Drag to resize, double-click to reset"></div>
+  <div id="page">
+    <section id="sources" aria-label="Sources">
+      <button id="add">+ Add source</button><p id="sourceStatus" role="status"></p>
+      <input id="files" type="file" multiple hidden>
+      <ul></ul>
+    </section>
+    <main></main>
+  </div>
+  <div class="grip" id="sideGrip" role="separator" aria-orientation="vertical" aria-label="Threads width" tabindex="0" title="Drag to resize, double-click to reset"></div>
+  <div id="side">
+    <nav id="threadNav" class="nav" aria-label="Threads" hidden></nav>
+    <aside id="thread" aria-label="Thread" hidden>
+      <div id="threadBar">
+        <strong>Thread</strong>
+        <button id="threadQuestions" title="Write study questions with answers about this thread">Questions</button>
+        <button id="deleteThread">Delete thread</button>
+        <button id="closeThread">Close</button>
+      </div>
+      <button id="quote" title="Show in the notebook"></button>
+      <div id="threadCells"></div>
+    </aside>
+  </div>
+</div>
+
+<script type="module" src="/js/main.js"></script>
+</body>
+</html>
