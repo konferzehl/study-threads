@@ -1,0 +1,9 @@
+# Your notebooks, their history and the text of added sources are private.
+/notebooks/
+
+__pycache__/
+*.pyc
+.venv/
+.env
+.DS_Store
+.claude/
