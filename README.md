@@ -10,6 +10,7 @@ installed and signed in:
 
 - `claude`: [Claude Code](https://code.claude.com/docs)
 - `agy`: the Google Antigravity CLI
+- `opencode`: [opencode](https://opencode.ai/docs), version 2, which gives access to many providers
 
 There are no Python packages to install and nothing to build. In this folder, run:
 
@@ -37,8 +38,9 @@ Then open http://localhost:8765.
 - **Add source** (or drop files on the page) gives the AI PDFs and any plain-text file: txt, md, json,
   csv, code. Ticked sources go in full with every prompt in that notebook, so large ones use up quota.
   Click a name to see the exact text sent. Images, figures and scanned pages in PDFs are not read.
-- `agy` cannot take more than about 180 KB per prompt. Use `claude` for long sources.
-- Pick `claude` or `agy`, then type any model name that CLI accepts. Leave it empty for the CLI's default.
+- `agy` cannot take more than about 180 KB per prompt. Use `claude` or `opencode` for long sources.
+- Model names for `opencode` include the provider, such as `opencode/deepseek-v4.1-flash-free`.
+- Pick `claude`, `agy` or `opencode`, then type any model name that CLI accepts. Leave it empty for the CLI's default.
 - Every notebook is saved as a JSON file in `notebooks/`. Reopen one from the dropdown and carry on.
 - **Rename** and **Delete** act on the open notebook and its history. Deleting moves both to `notebooks/deleted/`.
   To get a notebook back, move its `.json` file from there to `notebooks/`.

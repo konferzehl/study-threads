@@ -1,7 +1,15 @@
 """Builds the input for the AI and runs the command-line tools that answer it."""
+import base64
+import contextlib
+import http.client
 import json
+import os
+import secrets
 import subprocess
 import tempfile
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import store
@@ -48,10 +56,19 @@ def build_input(cells, sources=(), summary_of=None, task=None):
 
 # ---- command-line tools ----
 # Each one has:
-#   models()                     suggestions for the model box; any other name the CLI accepts can be typed
-#   command(model, system, text) (argv, stdin) for one stateless call; an empty model means the CLI's default
-#   parse(event)                 {"text": ...} or {"error": ...} from one JSON line of output, {} if irrelevant
-class Claude:
+#   models()                 suggestions for the model box; any other name the CLI accepts can be typed
+#   run(model, system, text) the events of one stateless call, see stream(); an empty model means the CLI's default
+class Command:
+    """A tool that takes one command per call. It has, instead of run():
+    command(model, system, text)  (argv, stdin)
+    parse(event)                  {"text": ...} or {"error": ...} from one JSON line of output, {} if irrelevant
+    """
+    def run(self, model, system, text):
+        argv, stdin = self.command(model, system, text)
+        return stream(argv, stdin, self.parse)
+
+
+class Claude(Command):
     def models(self):
         return ["opus", "sonnet", "haiku", "fable"]
 
@@ -70,7 +87,7 @@ class Claude:
         return {}
 
 
-class Agy:
+class Agy(Command):
     MAX_BYTES = 180_000  # agy silently cuts longer prompts, which would drop the question
     # agy has no switch to turn its tools off, so files, commands, MCP and URLs are denied. Web search cannot
     # be. Its plan mode is no alternative: on long tasks it answers with a plan to approve instead of the result.
@@ -106,7 +123,103 @@ class Agy:
         return {}
 
 
-BACKENDS = {"claude": Claude(), "agy": Agy()}
+class Opencode:
+    """Starts a private opencode server for each call, whose events say clearly when a reply is complete."""
+    LONGEST_WAIT = 60  # seconds; opencode itself would silently wait hours for a usage limit to end
+
+    def models(self):
+        try:  # --standalone: otherwise this leaves a server running in the background
+            out = subprocess.run(["opencode", "models", "--standalone"], stdin=subprocess.DEVNULL,
+                                 capture_output=True, text=True, timeout=20).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        return [line for line in out.splitlines() if "/" in line]
+
+    def run(self, model, system, text):
+        provider, _, name = model.partition("/")
+        if model and not name:
+            raise ValueError("opencode needs the provider in the model name, such as opencode/deepseek-v4.1-flash-free.")
+        return self.stream({"providerID": provider, "id": name} if model else None, system, text)
+
+    def stream(self, model, system, text):
+        """Like stream() below."""
+        # The system prompt and the tool ban can only be set in an agent, here one that exists for this call.
+        agent = {"mode": "primary", "system": system,
+                 "permissions": [{"action": "*", "resource": "*", "effect": "deny"}]}
+        config = {"share": "disabled", "agents": {"notebook": agent},
+                  "compaction": {"auto": False}}  # a too long prompt fails instead of being shortened
+        password = secrets.token_hex()
+        with tempfile.TemporaryDirectory() as empty_dir:
+            env = {**os.environ,
+                   "PWD": empty_dir,  # opencode goes by this, and would read an AGENTS.md there
+                   "OPENCODE_CONFIG_CONTENT": json.dumps(config),
+                   "OPENCODE_DISABLE_CLAUDE_CODE": "1",  # leaves out ~/.claude/CLAUDE.md and skills
+                   "OPENCODE_PASSWORD": password}
+            try:
+                server = subprocess.Popen(["opencode", "serve", "--port", "0"], cwd=empty_dir, env=env,
+                                          text=True, encoding="utf-8", stdin=subprocess.DEVNULL,
+                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            except OSError as e:
+                yield {"error": f"Could not start opencode: {e}"}
+                return
+            try:
+                yield from self.ask(server, password, empty_dir, model, text)
+            except urllib.error.HTTPError as e:
+                yield {"error": f"opencode failed: {e.read().decode(errors='replace')[:2000] or e}"}
+            except (OSError, http.client.HTTPException) as e:
+                yield {"error": f"opencode failed: {e}"}
+            finally:
+                server.kill()
+                server.stdout.close()
+                server.wait()
+
+    def ask(self, server, password, directory, model, text):
+        output = ""
+        for line in server.stdout:
+            output += line
+            if "listening on http" in line:
+                url = line.split()[-1]
+                break
+        else:
+            yield {"error": output[-2000:].strip() or "opencode did not start"}
+            return
+        headers = {"Content-Type": "application/json",
+                   "Authorization": "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode()}
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # no proxy for localhost
+
+        def call(path, body=None, method=None):
+            data = None if body is None else json.dumps(body).encode()
+            return opener.open(urllib.request.Request(url + path, data, headers, method=method), timeout=60)
+
+        # Untitled, opencode would ask the AI for a title.
+        session = {"title": "notebook", "agent": "notebook", "location": {"directory": directory}}
+        if model:
+            session["model"] = model
+        with call("/api/session", session) as reply:
+            path = "/api/session/" + json.load(reply)["data"]["id"]
+        try:
+            with call("/api/event") as events:  # sends something every few seconds
+                call(path + "/prompt", {"text": text}).close()
+                for line in events:
+                    event = json.loads(line[len(b"data:"):]) if line.startswith(b"data:") else {}
+                    kind, data = event.get("type"), event.get("data")
+                    if kind == "session.text.delta":
+                        yield {"text": data["delta"]}
+                    elif kind == "session.execution.succeeded":
+                        return
+                    elif kind == "session.execution.failed" or (
+                            kind == "session.retry.scheduled" and data["at"] / 1000 - time.time() > self.LONGEST_WAIT):
+                        yield {"error": data["error"]["message"]}
+                        return
+                    else:
+                        yield {}
+            yield {"error": "opencode stopped before the reply was complete"}
+        finally:  # the sign-ins are in the same database as the sessions, so a throwaway database is no option
+            with contextlib.suppress(OSError, http.client.HTTPException):
+                call(path, method="DELETE").close()
+
+
+BACKENDS = {"claude": Claude(), "agy": Agy(), "opencode": Opencode()}
 
 
 def model_option(model):
@@ -128,8 +241,7 @@ def run(request):
     backend = get_backend(request["backend"])
     system, text = build_input(request["cells"], request.get("sources", ()),
                                request.get("summaryOf"), request.get("task"))
-    argv, stdin = backend.command(request["model"], system, text)
-    return stream(argv, stdin, backend.parse)
+    return backend.run(request["model"], system, text)
 
 
 def stream(argv, stdin, parse):
